@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Money month</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&family=Public+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f3f5f7;--paper:#fff;--ink:#17212b;--mute:#5d6b78;--line:#d8dee4;--accent:#7a1f45}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#12181f;--paper:#1a222b;--ink:#e8edf2;--mute:#9aa8b5;--line:#2e3a46;--accent:#e48aad}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Public Sans",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:34rem;margin:auto;padding:1rem}
+input,select,button{font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:.5rem}
+section{background:var(--paper);border:1px solid var(--line);padding:.25rem 1rem 1rem;margin-top:1rem}
+h2{font-size:1rem}
+.row{display:flex;justify-content:space-between;gap:1rem;padding:.4rem 0;border-bottom:1px solid var(--line)}
+.total{border-top:3px double var(--ink);border-bottom:0;font:600 1.8rem Fraunces,Georgia,serif;color:var(--accent)}
+small{color:var(--mute);display:block}
+.bar{height:4px;background:var(--accent)}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<div id="login" hidden>
+  <h1>Money month</h1>
+  <p><input id="email" type="email" placeholder="Email" autocomplete="username"></p>
+  <p><input id="pass" type="password" placeholder="Password" autocomplete="current-password"></p>
+  <button id="go">Log in</button>
+</div>
+<div id="app" hidden>
+  <input id="month" type="month" aria-label="Month">
+  <section id="sum"></section>
+  <section><h2>Where it went</h2><div id="cats"></div></section>
+  <section><h2>Payments</h2><div id="list"></div></section>
+</div>
+<p id="msg" role="status"></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db = supabase.createClient('https://zopeadoljspnxjtxxavt.supabase.co','sb_publishable_nNIY1vP_YM96TgGap4uahA_Doyi_Kge');
+const $ = id => document.getElementById(id);
+const CATS = ['Review','Rent & bills','Groceries','Eating out','Transport','Golf & gym','Shopping','Personal care','Travel','Other','Transfer (not spending)','Income'];
+const qar = n => 'QAR ' + n.toLocaleString('en-GB',{maximumFractionDigits:0});
+const el = (tag, text, cls) => { const e=document.createElement(tag); if(text!=null)e.textContent=text; if(cls)e.className=cls; return e; };
+const row = (a,b,cls) => { const d=el('div',null,'row '+(cls||'')); d.append(el('span',a),el('span',b)); return d; };
+const start = (ym, add) => { const [y,m]=ym.split('-').map(Number); return new Date(Date.UTC(y,m-1+add,1)).toISOString().slice(0,10); };
+
+function totals(rows){
+  const t={income:0,spend:0,review:0,other:0,cats:{}};
+  for(const r of rows){
+    const a=Number(r.amount||0);
+    if(r.currency && r.currency!=='QAR'){t.other++;continue;}
+    if(r.category==='Transfer (not spending)')continue;
+    if(r.kind==='unknown'||r.category==='Review'){t.review++;continue;}
+    if(r.direction==='in')t.income+=a;
+    else{t.spend+=a;t.cats[r.category]=(t.cats[r.category]||0)+a;}
+  }
+  return t;
+}
+
+async function load(){
+  const ym=$('month').value; if(!ym)return;
+  const {data,error}=await db.from('transactions').select('*')
+    .gte('txn_date',start(ym,-1)).lt('txn_date',start(ym,1)).order('txn_date',{ascending:false}).order('id',{ascending:false});
+  if(error){$('msg').textContent='Could not load: '+error.message;return;}
+  $('msg').textContent='';
+  const now=data.filter(r=>r.txn_date>=start(ym,0)), prev=data.filter(r=>r.txn_date<start(ym,0));
+  const t=totals(now), p=totals(prev), saved=t.income-t.spend;
+  $('sum').replaceChildren(row('Income',qar(t.income)),row('Spending',qar(t.spend)),row('Saved',qar(saved),'total'));
+  if(prev.length)$('sum').append(el('small','Spending last month: '+qar(p.spend)+'. Saved: '+qar(p.income-p.spend)+'.'));
+  if(t.review)$('sum').append(el('small',t.review+' payment(s) need a category and are not counted yet.'));
+  if(t.other)$('sum').append(el('small',t.other+' foreign currency payment(s) are not counted.'));
+  const cats=Object.entries(t.cats).sort((a,b)=>b[1]-a[1]);
+  $('cats').replaceChildren(...cats.flatMap(([c,v])=>{const bar=el('div',null,'bar');bar.style.width=(v/cats[0][1]*100)+'%';return [row(c,qar(v)),bar];}));
+  if(!cats.length)$('cats').append(el('small','Give payments a category to see them here.'));
+  $('list').replaceChildren(...now.map(item));
+  if(!now.length)$('list').append(el('small','No payments this month yet.'));
+}
+
+function item(r){
+  const d=el('div',null,'row'), left=el('span',r.merchant||r.kind);
+  left.append(el('small',r.txn_date+', '+(r.currency||'')+' '+(r.amount??'?')));
+  if(r.kind==='unknown')left.append(el('small',r.raw_sms));
+  const s=el('select'); s.setAttribute('aria-label','Category');
+  s.append(...CATS.map(c=>el('option',c))); s.value=r.category;
+  s.onchange=()=>save(r,s.value);
+  d.append(left,s); return d;
+}
+
+async function save(r,category){
+  let {error}=await db.from('transactions').update({category}).eq('id',r.id);
+  // Remember shops (not cheques or transfers, whose purpose can vary)
+  if(!error && r.kind==='card' && r.merchant && category!=='Review'){
+    ({error}=await db.from('merchant_rules').upsert({pattern:r.merchant.toLowerCase(),category}));
+    if(!error)({error}=await db.from('transactions').update({category}).eq('merchant',r.merchant).eq('category','Review'));
+  }
+  if(error)$('msg').textContent='Not saved: '+error.message; else load();
+}
+
+function show(session){
+  $('login').hidden=!!session; $('app').hidden=!session;
+  if(session)load();
+}
+$('go').onclick=async()=>{
+  const {data,error}=await db.auth.signInWithPassword({email:$('email').value,password:$('pass').value});
+  if(error)$('msg').textContent='Could not log in: '+error.message; else{$('msg').textContent='';show(data.session);}
+};
+$('month').value=new Date().toLocaleDateString('en-CA').slice(0,7);
+$('month').onchange=load;
+db.auth.getSession().then(({data})=>show(data.session));
+</script>
+</body>
+</html>
