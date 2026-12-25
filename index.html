@@ -52,13 +52,15 @@ const row = (a,b,cls) => { const d=el('div',null,'row '+(cls||'')); d.append(el(
 const start = (ym, add) => { const [y,m]=ym.split('-').map(Number); return new Date(Date.UTC(y,m-1+add,1)).toISOString().slice(0,10); };
 
 function totals(rows){
-  const t={income:0,spend:0,review:0,other:0,cats:{}};
+  const t={income:0,spend:0,review:0,noAmount:0,other:0,cats:{}};
   for(const r of rows){
     const a=Number(r.amount||0);
     if(r.currency && r.currency!=='QAR'){t.other++;continue;}
     if(r.category==='Transfer (not spending)')continue;
-    if(r.kind==='unknown'||r.category==='Review'){t.review++;continue;}
-    if(r.direction==='in')t.income+=a;
+    if(r.category==='Review'){t.review++;continue;}
+    if(r.amount==null){t.noAmount++;continue;}
+    // Unrecognised texts have no direction, so the chosen category decides
+    if(r.direction==='in'||(!r.direction&&r.category==='Income'))t.income+=a;
     else{t.spend+=a;t.cats[r.category]=(t.cats[r.category]||0)+a;}
   }
   return t;
@@ -100,6 +102,7 @@ async function load(){
   await checkin(ym,t);
   if(prev.length)$('sum').append(el('small','Categorised spending last month: '+qar(p.spend)+'.'));
   if(t.review)$('sum').append(el('small',t.review+' payment(s) need a category and are not counted yet.'));
+  if(t.noAmount)$('sum').append(el('small',t.noAmount+' payment(s) have no readable amount and are not counted.'));
   if(t.other)$('sum').append(el('small',t.other+' foreign currency payment(s) are not counted.'));
   const cats=Object.entries(t.cats).sort((a,b)=>b[1]-a[1]);
   $('cats').replaceChildren(...cats.flatMap(([c,v])=>{const bar=el('div',null,'bar');bar.style.width=(v/cats[0][1]*100)+'%';return [row(c,qar(v)),bar];}));
